@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+.DS_Store
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+dist/
+build/
+.vscode/
+__pycache__/
+*.db
+database/backup/

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Financial Analyzer - Smart Investment Recommendations</title>
+    <link rel="stylesheet" href="css/style.css" />
+    <!-- TradingView Lightweight Charts -->
+    <script src="https://unpkg.com/lightweight-charts@4/dist/lightweight-charts.standalone.production.js"></script>
+  </head>
+  <body>
+    <div class="container">
+      <!-- Header -->
+      <header class="header">
+        <div class="header-content">
+          <h1>
+            <span class="logo">📊</span>
+            AI Financial Analyzer
+          </h1>
+          <div class="header-right">
+            <div class="status-indicator">
+              <span class="dot" id="statusDot"></span>
+              <span id="statusText">Connecting...</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Layout -->
+      <div class="layout">
+        <!-- Left Panel: Market View -->
+        <div class="market-view">
+          <div class="panel-header">
+            <h2>Market View</h2>
+            <div class="symbol-selector">
+              <select id="symbolSelect" onchange="changeSymbol()">
+                <option value="AAPL">AAPL - Apple</option>
+                <option value="TSLA">TSLA - Tesla</option>
+                <option value="MSFT">MSFT - Microsoft</option>
+                <option value="GOOGL">GOOGL - Alphabet</option>
+              </select>
+              <button class="btn-refresh" onclick="refreshMarketData()">🔄 Refresh</button>
+              <button class="btn-refresh" onclick="fetchRealData()" title="Fetch latest data from Yahoo Finance">📡 Live Data</button>
+            </div>
+          </div>
+
+          <!-- Chart Container -->
+          <div id="chart" class="chart-container"></div>
+
+          <!-- Market Info Cards -->
+          <div class="market-info">
+            <div class="info-card">
+              <label>Price</label>
+              <div class="value" id="currentPrice">-</div>
+            </div>
+            <div class="info-card">
+              <label>24h Change</label>
+              <div class="value" id="priceChange">-</div>
+            </div>
+            <div class="info-card">
+              <label>Volume</label>
+              <div class="value" id="volume">-</div>
+            </div>
+            <div class="info-card">
+              <label>RSI (14)</label>
+              <div class="value" id="rsi">-</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Panel: AI Brain Explorer -->
+        <div class="ai-brain">
+          <div class="panel-header">
+            <h2>🧠 AI Brain Explorer</h2>
+            <button class="btn-analyze" onclick="generateAnalysis()" id="analyzeBtn">
+              ⚡ Analyze Now
+            </button>
+          </div>
+
+          <!-- Decision Badge -->
+          <div class="decision-container">
+            <div class="decision-badge" id="decisionBadge">
+              <div class="decision-label">Waiting for analysis...</div>
+              <div class="decision-value" id="decisionValue">-</div>
+            </div>
+            <div class="confidence-meter">
+              <label>Confidence</label>
+              <div class="progress-bar">
+                <div class="progress-fill" id="confidenceFill" style="width: 0%"></div>
+              </div>
+              <div class="confidence-value" id="confidenceValue">0%</div>
+            </div>
+          </div>
+
+          <!-- Thinking Process -->
+          <div class="thinking-box">
+            <label class="thinking-label">AI Reasoning Process:</label>
+            <div class="thinking-content" id="thinkingContent">
+              <p class="placeholder">Analysis will appear here...</p>
+            </div>
+          </div>
+
+          <!-- Key Factors -->
+          <div class="factors-box">
+            <label class="factors-label">Key Factors:</label>
+            <ul class="factors-list" id="factorsList">
+              <li class="placeholder">Factors will appear here...</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Panel: Backtest Tracker -->
+      <div class="backtest-tracker">
+        <div class="panel-header">
+          <h2>📈 Backtest Tracker - Prediction Performance</h2>
+          <button class="btn-reload" onclick="loadBacktestData()">Reload History</button>
+        </div>
+
+        <div class="backtest-content">
+          <div class="backtest-summary">
+            <div class="summary-card">
+              <label>Total Predictions</label>
+              <div class="summary-value" id="totalPredictions">0</div>
+            </div>
+            <div class="summary-card">
+              <label>Win Rate</label>
+              <div class="summary-value" id="winRate">0%</div>
+            </div>
+            <div class="summary-card">
+              <label>Avg Confidence</label>
+              <div class="summary-value" id="avgConfidence">0%</div>
+            </div>
+            <div class="summary-card">
+              <label>Accuracy</label>
+              <div class="summary-value" id="accuracy">0%</div>
+            </div>
+          </div>
+
+          <!-- Historical Predictions Table -->
+          <div class="history-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Decision</th>
+                  <th>Confidence</th>
+                  <th>5D Return</th>
+                  <th>10D Return</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="historyBody">
+                <tr>
+                  <td colspan="6" class="placeholder">No prediction history available</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loading Spinner -->
+    <div class="loading" id="loadingSpinner">
+      <div class="spinner"></div>
+      <p>Analyzing market data...</p>
+    </div>
+
+    <script src="js/app.js"></script>
+    <script src="js/chart.js"></script>
+  </body>
+</html>
