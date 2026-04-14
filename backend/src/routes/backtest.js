@@ -16,10 +16,9 @@ router.get('/:symbol', async (req, res) => {
     const query = `
       SELECT 
         ai.inference_id, ai.prediction_date, ai.final_decision, 
-        ai.confidence_score, d.close_price, a.asset_id
+        ai.confidence_score, ai.llm_model, a.asset_id
       FROM ai_inferences ai
       JOIN assets a ON ai.asset_id = a.asset_id
-      JOIN daily_market_data d ON a.asset_id = d.asset_id AND ai.prediction_date = d.data_date
       WHERE a.symbol = ?
       ORDER BY ai.prediction_date DESC
       LIMIT 50

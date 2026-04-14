@@ -8,6 +8,9 @@
     "dev": "nodemon backend/src/server.js",
     "setup-db": "node backend/src/scripts/setup-database.js",
     "seed-db": "node backend/src/scripts/seed-database.js",
+    "seed-historical": "node backend/src/scripts/seed-historical-data.js",
+    "export-training-data": "node backend/src/scripts/export_training_data.js",
+    "backtest": "python backend/src/scripts/backtest.py --refresh-data",
     "test": "jest"
   },
   "keywords": [
@@ -20,7 +23,6 @@
   "author": "Your Name",
   "license": "MIT",
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
     "axios": "^1.6.2",
     "body-parser": "^1.20.2",
     "cors": "^2.8.5",

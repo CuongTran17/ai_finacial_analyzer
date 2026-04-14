@@ -143,7 +143,7 @@ async function seedDatabase() {
         try {
           await connection.execute(
             `INSERT INTO financial_news 
-              (asset_id, title, summary, source, sentiment_score, published_date)
+              (asset_id, title, summary, source_name, sentiment_score, published_date)
              VALUES (?, ?, ?, ?, ?, ?)`,
             [assetId, title, title, 'Sample Source', sentiment, dateStr]
           );

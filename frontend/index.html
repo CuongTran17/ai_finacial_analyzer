@@ -3,7 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Financial Analyzer - Smart Investment Recommendations</title>
+    <title>AI Financial Analyzer - Trading-R1 Smart Investment</title>
+    <meta name="description" content="AI-powered financial analysis using Trading-R1 methodology with structured reasoning and volatility-aware recommendations." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Roboto+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="css/style.css" />
     <!-- TradingView Lightweight Charts -->
     <script src="https://unpkg.com/lightweight-charts@4/dist/lightweight-charts.standalone.production.js"></script>
@@ -18,13 +22,47 @@
             AI Financial Analyzer
           </h1>
           <div class="header-right">
+            <div class="model-badge" id="modelBadge" title="Current AI model source">
+              <span class="model-icon">🤖</span>
+              <span id="modelName">Trading-R1</span>
+            </div>
             <div class="status-indicator">
               <span class="dot" id="statusDot"></span>
               <span id="statusText">Connecting...</span>
             </div>
+            <button class="btn-settings" onclick="toggleSettings()" title="Settings">⚙️</button>
           </div>
         </div>
       </header>
+
+      <section class="terminal-strip" aria-label="Terminal summary">
+        <div class="terminal-chip terminal-chip-accent">
+          <span class="chip-label">Mode</span>
+          <span class="chip-value">Professional Trading Terminal</span>
+        </div>
+        <div class="terminal-chip">
+          <span class="chip-label">Signal Flow</span>
+          <span class="chip-value">Evidence-driven · Traceable · Structured</span>
+        </div>
+        <div class="terminal-chip">
+          <span class="chip-label">Fonts</span>
+          <span class="chip-value">Inter · Roboto Mono</span>
+        </div>
+      </section>
+
+      <!-- Settings Panel (hidden by default) -->
+      <div class="settings-panel" id="settingsPanel" style="display: none;">
+        <div class="settings-content">
+          <h3>⚙️ Trading-R1 Model Configuration</h3>
+          <p class="settings-desc">Paste the ngrok URL from your Colab notebook. This is the ONLY model source — no fallback.</p>
+          <div class="settings-row">
+            <input type="text" id="colabUrlInput" placeholder="https://xxxx-xxx.ngrok-free.app" />
+            <button class="btn-save" onclick="saveColabUrl()">Save</button>
+            <button class="btn-clear" onclick="clearColabUrl()">Clear</button>
+          </div>
+          <div class="settings-status" id="settingsStatus"></div>
+        </div>
+      </div>
 
       <!-- Main Layout -->
       <div class="layout">
@@ -65,6 +103,10 @@
               <label>RSI (14)</label>
               <div class="value" id="rsi">-</div>
             </div>
+            <div class="info-card">
+              <label>20D Vol</label>
+              <div class="value" id="volatility">-</div>
+            </div>
           </div>
         </div>
 
@@ -92,11 +134,46 @@
             </div>
           </div>
 
-          <!-- Thinking Process -->
+          <!-- Structured Analysis Tabs -->
+          <div class="analysis-tabs">
+            <button class="tab-btn active" onclick="switchTab('full')" data-tab="full">📝 Full</button>
+            <button class="tab-btn" onclick="switchTab('technical')" data-tab="technical">📈 Technical</button>
+            <button class="tab-btn" onclick="switchTab('fundamental')" data-tab="fundamental">💰 Fundamentals</button>
+            <button class="tab-btn" onclick="switchTab('sentiment')" data-tab="sentiment">📰 Sentiment</button>
+            <button class="tab-btn" onclick="switchTab('conclusion')" data-tab="conclusion">🎯 Conclusion</button>
+          </div>
+
+          <!-- Thinking Process (tabbed content) -->
           <div class="thinking-box">
-            <label class="thinking-label">AI Reasoning Process:</label>
-            <div class="thinking-content" id="thinkingContent">
-              <p class="placeholder">Analysis will appear here...</p>
+            <div class="tab-content active" id="tab-full">
+              <label class="thinking-label">AI Reasoning Process:</label>
+              <div class="thinking-content" id="thinkingContent">
+                <p class="placeholder">Analysis will appear here...</p>
+              </div>
+            </div>
+            <div class="tab-content" id="tab-technical">
+              <label class="thinking-label">📈 Technical Analysis:</label>
+              <div class="thinking-content" id="technicalContent">
+                <p class="placeholder">Technical analysis will appear here...</p>
+              </div>
+            </div>
+            <div class="tab-content" id="tab-fundamental">
+              <label class="thinking-label">💰 Fundamental Analysis:</label>
+              <div class="thinking-content" id="fundamentalContent">
+                <p class="placeholder">Fundamental analysis will appear here...</p>
+              </div>
+            </div>
+            <div class="tab-content" id="tab-sentiment">
+              <label class="thinking-label">📰 News & Sentiment:</label>
+              <div class="thinking-content" id="sentimentContent">
+                <p class="placeholder">News sentiment will appear here...</p>
+              </div>
+            </div>
+            <div class="tab-content" id="tab-conclusion">
+              <label class="thinking-label">🎯 Conclusion:</label>
+              <div class="thinking-content" id="conclusionContent">
+                <p class="placeholder">Conclusion will appear here...</p>
+              </div>
             </div>
           </div>
 
@@ -143,6 +220,7 @@
               <thead>
                 <tr>
                   <th>Date</th>
+                  <th>Model</th>
                   <th>Decision</th>
                   <th>Confidence</th>
                   <th>5D Return</th>
@@ -152,7 +230,7 @@
               </thead>
               <tbody id="historyBody">
                 <tr>
-                  <td colspan="6" class="placeholder">No prediction history available</td>
+                  <td colspan="7" class="placeholder">No prediction history available</td>
                 </tr>
               </tbody>
             </table>

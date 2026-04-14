@@ -137,8 +137,40 @@ router.get('/:symbol/history', async (req, res) => {
       return res.status(404).json({ error: 'No data found for symbol' });
     }
 
-    // Return last N days
-    const result = data.slice(-days);
+    // Return last N days and normalize OHLC for chart stability.
+    // Some historical imports may contain adjusted close while open/high/low are raw,
+    // which can make close fall outside [low, high] and break candlestick rendering.
+    const result = data.slice(-days).map((row) => {
+      let open = Number(row.open_price);
+      let high = Number(row.high_price);
+      let low = Number(row.low_price);
+      const close = Number(row.close_price);
+
+      if (![open, high, low, close].every(Number.isFinite)) {
+        return row;
+      }
+
+      // If close is far outside OHLC range, rescale O/H/L around close for chart safety.
+      // This protects the UI from mixed adjusted-vs-raw historical imports.
+      const outOfRange = close > high || close < low;
+      if (outOfRange) {
+        const baseline = Math.max((open + high + low) / 3, 1e-6);
+        const ratio = close / baseline;
+        open *= ratio;
+        high *= ratio;
+        low *= ratio;
+      }
+
+      const normalizedHigh = Math.max(high, open, close);
+      const normalizedLow = Math.min(low, open, close);
+
+      return {
+        ...row,
+        open_price: open,
+        high_price: normalizedHigh,
+        low_price: normalizedLow,
+      };
+    });
 
     res.json({
       success: true,

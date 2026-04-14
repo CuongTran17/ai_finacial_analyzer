@@ -1,253 +1,108 @@
-# API Documentation
+﻿# API Documentation
 
 ## Base URL
-```
+
+```text
 http://localhost:5000/api
 ```
 
-## Endpoints
+## Health
 
-### Health Check
-```
-GET /health
-```
-**Response:**
+### GET /health
+
+Kiem tra trang thai server va ket noi DB.
+
+Response:
+
 ```json
 {
   "status": "ok",
-  "timestamp": "2024-03-25T10:30:00Z",
+  "timestamp": "2026-04-06T10:30:00.000Z",
   "database": "connected"
 }
 ```
 
----
+## Market
 
-## Market Data Endpoints
+### GET /market/:symbol
 
-### Get Latest Market Data
-```
-GET /market/:symbol
-```
-**Parameters:**
-- `symbol` (string): Stock symbol (e.g., AAPL, TSLA)
+Lay ban ghi gia moi nhat cua 1 ma.
 
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "symbol": "AAPL",
-    "name": "Apple Inc.",
-    "data_date": "2024-03-25",
-    "close_price": 150.25,
-    "high_price": 151.50,
-    "low_price": 149.80,
-    "open_price": 150.00,
-    "volume": 52000000,
-    "sma_50": 148.90,
-    "sma_200": 145.30,
-    "rsi_14": 65.42,
-    "macd": 4.52
-  }
-}
-```
+### GET /market/:symbol/history?days=100
 
-### Get Historical Market Data
-```
-GET /market/:symbol/history?days=100
-```
-**Parameters:**
-- `symbol` (string): Stock symbol
-- `days` (number): Number of days of history (default: 100)
+Lay lich su gia theo ngay.
 
-**Response:**
-```json
-{
-  "success": true,
-  "count": 100,
-  "data": [...]
-}
-```
+### POST /market/ingest
 
-### Manual Data Ingestion
-```
-POST /market/ingest
-```
-**Request Body:**
+Trigger ingestion thu cong.
+
+Body:
+
 ```json
 {
   "symbols": ["AAPL", "TSLA", "MSFT"]
 }
 ```
 
-**Response:**
+### POST /market/refresh
+
+Vua ingestion vua tinh lai indicators cho danh sach ma.
+
+## Analysis
+
+### GET /analysis/:symbol
+
+Lay phan tich moi nhat. Neu chua co se tra has_analysis: false.
+
+### GET /analysis/:symbol/history?limit=10
+
+Lay lich su phan tich.
+
+### POST /analysis/:symbol/generate
+
+Tao phan tich moi bang Trading-R1 API.
+
+Mac dinh route nay co the tai su dung inference gan nhat de tranh dao dong UI.
+Them ?force=1 de bat buoc regenerate.
+
+### POST /analysis/colab-url
+
+Cap nhat runtime COLAB_API_URL khi app dang chay.
+
+Body:
+
 ```json
 {
-  "success": true,
-  "results": {
-    "success": ["AAPL", "TSLA", "MSFT"],
-    "failed": []
-  }
+  "url": "https://xxxx-xxx.ngrok-free.app"
 }
 ```
 
----
+## Backtest
 
-## AI Analysis Endpoints
+### GET /backtest/:symbol
 
-### Get Latest Analysis
-```
-GET /analysis/:symbol
-```
-**Response:**
+Lay du lieu so sanh du doan va bien dong gia thuc te.
+
+### GET /backtest/comparison?from=YYYY-MM-DD&to=YYYY-MM-DD
+
+Tong hop thong ke theo khoang thoi gian.
+
+### GET /backtest/performance?symbol=AAPL
+
+Thong ke performance tong quat theo nhom decision.
+
+## Error format
+
+Tat ca loi theo format:
+
 ```json
 {
-  "success": true,
-  "analysis": {
-    "inference_id": 123,
-    "prediction_date": "2024-03-25",
-    "final_decision": "Buy",
-    "confidence_score": 78,
-    "llm_thinking": "The price is above SMA 200...",
-    "key_factors": "Strong uptrend, positive news sentiment"
-  }
+  "error": "Error message"
 }
 ```
 
-### Get Analysis History
-```
-GET /analysis/:symbol/history?limit=10
-```
-**Response:**
-```json
-{
-  "success": true,
-  "count": 10,
-  "history": [...]
-}
-```
+## Luu y tinh tuong thich du lieu
 
-### Generate New Analysis
-```
-POST /analysis/:symbol/generate
-```
-**Response:**
-```json
-{
-  "success": true,
-  "analysis": {
-    "inference_id": 124,
-    "prediction_date": "2024-03-25",
-    "decision": "Strong Buy",
-    "confidence": 85,
-    "reasoning": "..."
-  }
-}
-```
-
----
-
-## Backtest & Performance Endpoints
-
-### Get Backtest Data
-```
-GET /backtest/:symbol
-```
-**Response:**
-```json
-{
-  "success": true,
-  "symbol": "AAPL",
-  "backtest_data": [
-    {
-      "inference_id": 123,
-      "prediction_date": "2024-03-20",
-      "final_decision": "Buy",
-      "confidence_score": 78,
-      "accuracy": {
-        "price_change_percent": "2.5",
-        "prediction_accurate": true
-      }
-    }
-  ]
-}
-```
-
-### Compare Performance Across Period
-```
-GET /backtest/comparison?from=2024-01-01&to=2024-12-31
-```
-**Response:**
-```json
-{
-  "success": true,
-  "period": {"from": "2024-01-01", "to": "2024-12-31"},
-  "comparison": {
-    "AAPL": [
-      {"final_decision": "Buy", "count": 15, "avg_confidence": 72}
-    ]
-  }
-}
-```
-
----
-
-## Error Responses
-
-All errors follow this format:
-```json
-{
-  "error": "Error message",
-  "message": "Detailed error description"
-}
-```
-
-Common status codes:
-- `200`: Success
-- `404`: Resource not found
-- `500`: Server error
-- `503`: Database connection error
-
----
-
-## Rate Limiting
-
-- No explicit rate limiting on backend
-- Use queue for multiple requests
-- Respect external API limits:
-  - Yahoo Finance: 2000 req/hour
-  - Finnhub: 60 req/minute (free)
-  - OpenAI: Per account limits
-
----
-
-## Examples
-
-### Fetch data and generate analysis
-```javascript
-// Get market data
-const market = await fetch('/api/market/AAPL').then(r => r.json());
-
-// Generate analysis
-const analysis = await fetch('/api/analysis/AAPL/generate', {
-  method: 'POST'
-}).then(r => r.json());
-
-// Get backtest data
-const backtest = await fetch('/api/backtest/AAPL').then(r => r.json());
-```
-
-### Using curl
-```bash
-# Health check
-curl http://localhost:5000/api/health
-
-# Get latest analysis
-curl http://localhost:5000/api/analysis/AAPL
-
-# Generate new analysis
-curl -X POST http://localhost:5000/api/analysis/AAPL/generate
-
-# Get historical data
-curl http://localhost:5000/api/market/AAPL/history?days=50
-```
+- sma_50 dang luu SMA7
+- sma_200 dang luu EMA21
+- Frontend va backend da duoc dong bo theo quy uoc nay

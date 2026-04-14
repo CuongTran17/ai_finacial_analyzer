@@ -1,225 +1,340 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const axios = require('axios');
 const pool = require('../config/database');
 const calculator = require('./calculator');
 
 /**
- * AI ENGINE MODULE - Using Google Gemini
- * Sends formatted market data to LLM for analysis
- * Parses response and extracts investment decisions
+ * AI ENGINE MODULE — Pure Local Architecture (Trading-R1)
+ *
+ * Connects EXCLUSIVELY to the fine-tuned Qwen2.5-1.5B model
+ * served via FastAPI + Ngrok on Google Colab.
+ *
+ * NO Gemini fallback. The system operates 100% on your custom model.
  */
 
 class AIEngine {
   constructor() {
-    this.geminiApiKey = process.env.GEMINI_API_KEY;
-    this.client = new GoogleGenerativeAI(this.geminiApiKey);
-    this.model = process.env.LLM_MODEL || 'gemini-2.5-flash';
+    this.colabApiUrl = process.env.COLAB_API_URL || '';
+    this.analysisWindowDays = parseInt(process.env.ANALYSIS_WINDOW_DAYS || '30');
+    this.colabTimeoutMs = parseInt(process.env.COLAB_REQUEST_TIMEOUT_MS || '300000');
+    this.colabMaxTokens = parseInt(process.env.COLAB_MAX_TOKENS || '1200');
   }
 
-  /**
-   * Build the system prompt for the LLM
-   */
-  buildSystemPrompt(fewShotBlock = '') {
-    return `You are an expert financial analyst and stock market strategist. 
+  // ─── Text normalization helpers ─────────────────────────────────
+
+  normalizeTextForMatch(value = '') {
+    return String(value)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[đĐ]/g, 'd')
+      .toLowerCase();
+  }
+
+  normalizeDecision(rawDecision = '') {
+    const normalized = this.normalizeTextForMatch(rawDecision).trim();
+    if (!normalized) return 'Hold';
+
+    if (normalized.includes('strong sell') || normalized.includes('ban manh')) return 'Strong Sell';
+    if (normalized.includes('strong buy') || normalized.includes('mua manh')) return 'Strong Buy';
+    if (
+      normalized.includes('sell') ||
+      normalized.includes('ban') ||
+      normalized.includes('close') ||
+      normalized.includes('dong cua')
+    )
+      return 'Sell';
+    if (normalized.includes('buy') || normalized.includes('mua')) return 'Buy';
+    if (
+      normalized.includes('hold') ||
+      normalized.includes('giu') ||
+      normalized.includes('quan sat')
+    )
+      return 'Hold';
+
+    return 'Hold';
+  }
+
+  extractDecisionFromText(response = '') {
+    const explicitMatch = String(response).match(
+      /(?:FINAL\s*DECISION|RECOMMENDATION|KHUY\s*NGHI|KHUYEN\s*NGHI|QUYET\s*DINH(?:\s*CUOI\s*CUNG)?)\s*[:\-]?\s*([^\n\r<]+)/i
+    );
+    if (explicitMatch && explicitMatch[1]) {
+      return this.normalizeDecision(explicitMatch[1]);
+    }
+
+    const normalized = this.normalizeTextForMatch(response);
+    if (/strong\s+sell|ban\s+manh/.test(normalized)) return 'Strong Sell';
+    if (/strong\s+buy|mua\s+manh/.test(normalized)) return 'Strong Buy';
+    if (/\b(sell|close)\b|\bban\b|dong\s*cua/.test(normalized)) return 'Sell';
+    if (/\bbuy\b|\bmua\b/.test(normalized)) return 'Buy';
+    if (/\bhold\b|\bgiu\b|quan\s*sat/.test(normalized)) return 'Hold';
+
+    return 'Hold';
+  }
+
+  extractConfidenceFromText(response = '') {
+    const confidenceMatch = String(response).match(
+      /(?:CONFIDENCE|DO\s*TIN\s*CAY|DO\s*TIN\s*CO\s*SUAT)\s*[:\-]?\s*(\d{1,3}(?:\.\d+)?)\s*%?/i
+    );
+    if (!confidenceMatch) return 50;
+
+    const raw = parseFloat(confidenceMatch[1]);
+    if (!Number.isFinite(raw)) return 50;
+
+    const scaled = raw <= 1 ? raw * 100 : raw;
+    return Math.max(0, Math.min(100, Math.round(scaled)));
+  }
+
+  extractFactorsFromText(response = '') {
+    const factorsMatch = String(response).match(/KEY_FACTORS:\s*([\s\S]*?)(?:\n\s*[A-Z_ ]+:|$)/i);
+    return factorsMatch ? factorsMatch[1].trim() : '';
+  }
+
+  selectBestReasoning(thinking = '', rawResponse = '') {
+    const shortThinking = String(thinking || '').trim();
+    const raw = String(rawResponse || '').trim();
+
+    if (!shortThinking) return raw;
+    if (shortThinking.length < 180 && raw.length > shortThinking.length + 120) {
+      return raw;
+    }
+    return shortThinking;
+  }
+
+  buildHeuristicFactors(marketData = [], decision = 'Hold', confidence = 50) {
+    if (!Array.isArray(marketData) || marketData.length === 0) return '';
+
+    const latest = marketData[marketData.length - 1] || {};
+    const close = Number(latest.close_price);
+    const sma7 = Number(latest.sma_50);
+    const ema21 = Number(latest.sma_200);
+    const rsi = Number(latest.rsi_14);
+    const macd = Number(latest.macd);
+
+    const factors = [];
+    const isSell = /sell/i.test(String(decision || ''));
+    const isBuy = /buy/i.test(String(decision || ''));
+
+    if (Number.isFinite(close) && close > 0 && Number.isFinite(ema21) && ema21 > 0) {
+      const relation = close >= ema21 ? 'above' : 'below';
+      factors.push(
+        `Close price (${close.toFixed(2)}) is ${relation} EMA21 (${ema21.toFixed(2)}), a key short-term trend signal.`
+      );
+    }
+    if (Number.isFinite(close) && close > 0 && Number.isFinite(sma7) && sma7 > 0) {
+      const relation = close >= sma7 ? 'above' : 'below';
+      factors.push(`Price is ${relation} SMA7 (${sma7.toFixed(2)}), indicating near-term momentum.`);
+    }
+    if (Number.isFinite(rsi) && rsi > 0) {
+      if (rsi >= 70) {
+        factors.push(`RSI = ${rsi.toFixed(2)} is in overbought territory — risk of correction.`);
+      } else if (rsi <= 30) {
+        factors.push(`RSI = ${rsi.toFixed(2)} is in oversold territory — potential bounce opportunity.`);
+      } else {
+        const side = rsi >= 50 ? 'positive' : 'cautious';
+        factors.push(`RSI = ${rsi.toFixed(2)} (neutral zone), momentum leans ${side}.`);
+      }
+    }
+    if (Number.isFinite(macd) && macd !== 0) {
+      const direction = macd >= 0 ? 'positive' : 'negative';
+      factors.push(`MACD = ${macd.toFixed(4)} (${direction}), confirming trend direction.`);
+    }
+
+    if (factors.length < 2) {
+      if (isSell) {
+        factors.push('Short-term signals do not confirm a clear bullish reversal — defensive stance.');
+      } else if (isBuy) {
+        factors.push('Model favors upside scenario, but risk management is still advised.');
+      } else {
+        factors.push('Mixed signals — observation mode recommended until confirmation.');
+      }
+    }
+    if (factors.length < 3) {
+      factors.push(
+        `Current recommendation: ${decision || 'Hold'} with ${Math.round(Number(confidence) || 50)}% confidence.`
+      );
+    }
+
+    return factors.slice(0, 3).join('; ');
+  }
+
+  // ─── System Prompt (Trading-R1 Structured XML) ──────────────────
+
+  buildSystemPrompt() {
+    return `You are a professional financial analyst trained in the Trading-R1 methodology.
 
 Your task is to analyze provided market data (technical indicators, news sentiment, fundamentals) 
 and generate a clear, structured investment recommendation.
 
 You MUST be volatility-aware. Use risk-adjusted signals (forward/trailing return divided by 20D volatility) to calibrate confidence.
-If volatility is high and signal quality is mixed, reduce confidence.
 
-Confidence calibration rules:
-- High confidence (75-95): strong directional alignment + supportive risk-adjusted signals + consistent news/fundamentals.
-- Medium confidence (55-74): mixed evidence, partial alignment.
-- Low confidence (35-54): weak/contradictory evidence or elevated volatility.
-
-${fewShotBlock}
-
-CRITICAL: You MUST wrap your reasoning process in <think> tags before providing your final decision.
+CRITICAL: Structure your reasoning in XML format inside <think> tags.
+Include ALL four sections every time.
 
 Format your response EXACTLY as follows:
 
 <think>
-[Your detailed analysis and reasoning goes here. Think through the technical levels, 
-the news sentiment impact, fundamental implications, and risk factors. Show your work.]
+<TechnicalAnalysis>
+[Analyze price action, moving averages, RSI, MACD, volume, and volatility.
+QUOTE SPECIFIC NUMBERS from the data.]
+</TechnicalAnalysis>
+
+<Fundamentals>
+[Analyze company fundamentals: sector, market cap, competitive advantages.]
+</Fundamentals>
+
+<NewsSentiment>
+[Analyze recent news headlines and market impact.
+QUOTE specific headlines as evidence.]
+</NewsSentiment>
+
+<Conclusion>
+[Synthesize ALL factors. Weigh bullish vs bearish explicitly. Explain confidence level.]
+</Conclusion>
 </think>
 
 FINAL DECISION: [One of: Strong Buy | Buy | Hold | Sell | Strong Sell]
 CONFIDENCE: [0-100]%
-KEY_FACTORS: [List 2-3 main reasons for this decision]
-
-Be concise but thorough. Consider both short-term momentum and long-term trends.`;
+KEY_FACTORS: [List 2-3 main reasons]`;
   }
 
-  async buildFewShotBlock(assetId, symbol, limit = 2) {
-    try {
-      const connection = await pool.getConnection();
+  // ─── Call Colab/Trading-R1 API (ONLY method) ────────────────────
 
-      const query = `
-        SELECT
-          prediction_date,
-          final_decision,
-          confidence_score,
-          key_factors,
-          llm_thinking,
-          prediction_accuracy,
-          actual_price_next_5d,
-          actual_price_next_10d,
-          actual_price_next_20d
-        FROM ai_inferences
-        WHERE asset_id = ?
-          AND llm_thinking IS NOT NULL
-          AND llm_thinking <> ''
-          AND final_decision IS NOT NULL
-        ORDER BY
-          COALESCE(prediction_accuracy, 0) DESC,
-          confidence_score DESC,
-          prediction_date DESC
-        LIMIT 25
-      `;
-
-      const [rows] = await connection.execute(query, [assetId]);
-      connection.release();
-
-      if (!rows.length) return '';
-
-      const examples = rows.slice(0, limit).map((row, idx) => {
-        const reasoning = String(row.llm_thinking || '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 380);
-
-        return `Example ${idx + 1} (${symbol}, ${row.prediction_date}):\nDecision=${row.final_decision}; Confidence=${row.confidence_score || 'N/A'}; Accuracy=${row.prediction_accuracy ?? 'N/A'}; Realized5D=${row.actual_price_next_5d ?? 'N/A'}; Realized10D=${row.actual_price_next_10d ?? 'N/A'}; Realized20D=${row.actual_price_next_20d ?? 'N/A'}\nReasoning=${reasoning}\nKeyFactors=${row.key_factors || 'N/A'}`;
-      });
-
-      return `Use the following high-quality historical examples as style references (few-shot distillation):\n${examples.join('\n\n')}`;
-    } catch (error) {
-      console.error('Error building few-shot block:', error.message);
-      return '';
+  async callColabAPI(userPrompt, symbol = 'AAPL') {
+    if (!this.colabApiUrl) {
+      throw new Error(
+        'COLAB_API_URL is not configured. Start your Colab notebook and set the ngrok URL in Settings or .env'
+      );
     }
-  }
 
-  /**
-   * Call Gemini API
-   */
-  async callLLM(userPrompt, fewShotBlock = '') {
-    const candidateModels = [
-      this.model,
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-flash-latest',
-    ];
-    const uniqueModels = [...new Set(candidateModels.filter(Boolean))];
+    const url = `${this.colabApiUrl.replace(/\/+$/, '')}/api/analyze`;
+    console.log(`[AI Engine] Calling Trading-R1 API at ${url}...`);
 
-    const systemPrompt = this.buildSystemPrompt(fewShotBlock);
-    const fullPrompt = `${systemPrompt}\n\nUser Request:\n${userPrompt}`;
-    let lastError = null;
-
-    for (const modelName of uniqueModels) {
-      try {
-        const model = this.client.getGenerativeModel({
-          model: modelName,
-          generationConfig: {
-            temperature: parseFloat(process.env.LLM_TEMPERATURE || 0.7),
-            maxOutputTokens: parseInt(process.env.LLM_MAX_TOKENS || 2000),
-          },
-        });
-
-        const result = await model.generateContent(fullPrompt);
-        const response = await result.response;
-        return response.text();
-      } catch (error) {
-        lastError = error;
-        console.warn(`Gemini model failed (${modelName}): ${error.message}`);
+    const response = await axios.post(
+      url,
+      {
+        prompt: userPrompt,
+        symbol: symbol,
+        max_tokens: this.colabMaxTokens,
+      },
+      {
+        timeout: this.colabTimeoutMs,
+        headers: {
+          'Content-Type': 'application/json',
+          'ngrok-skip-browser-warning': 'true',
+        },
       }
+    );
+
+    if (!response.data || !response.data.success) {
+      throw new Error(response.data?.detail || 'Trading-R1 API returned error');
     }
 
-    console.error('Gemini API Error:', lastError?.message || 'Unknown error');
-    throw new Error(`LLM API call failed: ${lastError?.message || 'No available Gemini model'}`);
+    return response.data;
   }
 
-  /**
-   * Parse LLM response to extract decision and reasoning
-   */
+  // ─── Parse LLM response (XML structure) ─────────────────────────
+
   parseLLMResponse(response) {
-    const thinkMatch = response.match(/<think>([\s\S]*?)<\/think>/);
-    const thinking = thinkMatch ? thinkMatch[1].trim() : '';
+    const thinkMatch = response.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
+    let thinking = thinkMatch ? thinkMatch[1].trim() : '';
 
-    const decisionMatch = response.match(/FINAL DECISION:\s*([\w\s]+)/);
-    const rawDecision = decisionMatch ? decisionMatch[1].trim() : 'Hold';
+    if (!thinking && /<think>/i.test(response)) {
+      const afterThink = response.split(/<think>/i)[1] || '';
+      const endMarker = afterThink.search(/FINAL DECISION:|CONFIDENCE:|KEY_FACTORS:/i);
+      const chunk = endMarker >= 0 ? afterThink.slice(0, endMarker) : afterThink;
+      thinking = chunk.replace(/<\/think>/gi, '').trim();
+    }
 
-    const confidenceMatch = response.match(/CONFIDENCE:\s*(\d+)/);
-    const confidence = confidenceMatch ? parseInt(confidenceMatch[1]) : 50;
-
-    const factorsMatch = response.match(/KEY_FACTORS:\s*([\s\S]*?)(?=\n\n|$)/);
-    const factors = factorsMatch ? factorsMatch[1].trim() : '';
-
-    // Normalize decision
-    const decisionMap = {
-      'strong buy': 'Strong Buy',
-      'strong buy': 'Strong Buy',
-      buy: 'Buy',
-      hold: 'Hold',
-      sell: 'Sell',
-      'strong sell': 'Strong Sell',
-    };
-
-    const finalDecision =
-      decisionMap[rawDecision.toLowerCase()] || 'Hold';
+    const techMatch = response.match(
+      /<TechnicalAnalysis>([\s\S]*?)(?:<\/TechnicalAnalysis>|<Fundamentals>|<NewsSentiment>|<Conclusion>|FINAL DECISION:|$)/i
+    );
+    const fundMatch = response.match(
+      /<Fundamentals>([\s\S]*?)(?:<\/Fundamentals>|<NewsSentiment>|<Conclusion>|FINAL DECISION:|$)/i
+    );
+    const newsMatch = response.match(
+      /<NewsSentiment>([\s\S]*?)(?:<\/NewsSentiment>|<Conclusion>|FINAL DECISION:|$)/i
+    );
+    const concMatch = response.match(
+      /<Conclusion>([\s\S]*?)(?:<\/Conclusion>|FINAL DECISION:|$)/i
+    );
 
     return {
       thinking,
-      decision: finalDecision,
-      confidence,
-      factors,
+      decision: this.extractDecisionFromText(response),
+      confidence: this.extractConfidenceFromText(response),
+      factors: this.extractFactorsFromText(response),
       raw_response: response,
+      technical_analysis: techMatch ? techMatch[1].trim() : '',
+      fundamentals: fundMatch ? fundMatch[1].trim() : '',
+      news_sentiment: newsMatch ? newsMatch[1].trim() : '',
+      conclusion: concMatch ? concMatch[1].trim() : '',
     };
   }
 
-  /**
-   * Generate analysis for a specific symbol
-   */
+  // ─── Main analysis method ───────────────────────────────────────
+
   async analyzeSymbol(assetId, symbol) {
     try {
-      console.log(`[AI Engine] Starting analysis for ${symbol}`);
+      console.log(`[AI Engine] Starting analysis for ${symbol} (Trading-R1 Local)`);
 
-      // Fetch data
-      const marketData = await calculator.getAnalysisWindow(assetId, 15);
+      const marketData = await calculator.getAnalysisWindow(assetId, this.analysisWindowDays);
       const newsItems = await calculator.getRecentNews(assetId, 7);
       const fundamentals = await calculator.getFundamentalData(symbol);
-      const fewShotBlock = await this.buildFewShotBlock(assetId, symbol, 2);
 
-      // Format data for LLM
-      const formattedData = calculator.formatDataForLLM(
-        symbol,
-        marketData,
-        newsItems,
-        fundamentals
-      );
-
-      // Build user prompt
+      const formattedData = calculator.formatDataForLLM(symbol, marketData, newsItems, fundamentals);
       const userPrompt = `Please analyze the following ${symbol} market data and provide an investment recommendation:\n\n${formattedData.full_context}`;
 
-      // Call LLM
-      console.log(`[AI Engine] Calling LLM for ${symbol}...`);
-      const llmResponse = await this.callLLM(userPrompt, fewShotBlock);
+      let parsed;
+      const modelSource = 'Trading-R1/Qwen2.5-1.5B';
 
-      // Parse response
-      const parsed = this.parseLLMResponse(llmResponse);
+      console.log(`[AI Engine] Calling Trading-R1 API for ${symbol}...`);
+      const colabResult = await this.callColabAPI(userPrompt, symbol);
+      const fallbackParsed = colabResult.raw_response
+        ? this.parseLLMResponse(colabResult.raw_response)
+        : {};
 
-      // Store inference in database
-      const inference = await this.storeInference(
-        assetId,
-        userPrompt,
-        parsed,
-        marketData
-      );
+      parsed = {
+        thinking: this.selectBestReasoning(
+          colabResult.thinking || fallbackParsed.thinking || '',
+          colabResult.raw_response || ''
+        ),
+        decision: this.normalizeDecision(
+          colabResult.decision ||
+            fallbackParsed.decision ||
+            this.extractDecisionFromText(colabResult.raw_response || '')
+        ),
+        confidence: Number(
+          colabResult.confidence ??
+            fallbackParsed.confidence ??
+            this.extractConfidenceFromText(colabResult.raw_response || '')
+        ),
+        factors: (
+          colabResult.factors ||
+          fallbackParsed.factors ||
+          this.extractFactorsFromText(colabResult.raw_response || '')
+        ).trim(),
+        raw_response: colabResult.raw_response || '',
+        technical_analysis: colabResult.technical_analysis || fallbackParsed.technical_analysis || '',
+        fundamentals: colabResult.fundamentals || fallbackParsed.fundamentals || '',
+        news_sentiment: colabResult.news_sentiment || fallbackParsed.news_sentiment || '',
+        conclusion: colabResult.conclusion || fallbackParsed.conclusion || '',
+      };
 
-      console.log(`✓ Analysis complete for ${symbol}: ${parsed.decision}`);
+      if (!String(parsed.thinking || '').trim()) {
+        parsed.thinking = String(parsed.raw_response || '').trim();
+      }
+      if (!String(parsed.factors || '').trim()) {
+        parsed.factors = this.buildHeuristicFactors(marketData, parsed.decision, parsed.confidence);
+      }
+
+      const inference = await this.storeInference(assetId, userPrompt, parsed, marketData, modelSource);
+      console.log(`✓ Analysis complete for ${symbol}: ${parsed.decision} (via ${modelSource})`);
 
       return {
         success: true,
         inference: inference,
         analysis: parsed,
+        model_source: modelSource,
       };
     } catch (error) {
       console.error(`✗ Analysis failed for ${symbol}:`, error.message);
@@ -230,10 +345,9 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
     }
   }
 
-  /**
-   * Store inference in database
-   */
-  async storeInference(assetId, prompt, parsed, marketData) {
+  // ─── Database operations ────────────────────────────────────────
+
+  async storeInference(assetId, prompt, parsed, marketData, modelSource = 'Trading-R1') {
     try {
       const connection = await pool.getConnection();
 
@@ -254,9 +368,9 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
         today,
         windowStart,
         windowEnd,
-        this.model || 'gemini-1.5-pro',
+        modelSource,
         prompt,
-        parsed.thinking || '',
+        parsed.thinking || parsed.raw_response || '',
         parsed.raw_response || '',
         parsed.decision || 'Hold',
         parsed.confidence || 50,
@@ -264,7 +378,6 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
       ];
 
       const result = await connection.execute(query, params);
-
       connection.release();
 
       return {
@@ -273,6 +386,11 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
         decision: parsed.decision || 'Hold',
         confidence: parsed.confidence || 50,
         reasoning: parsed.thinking || '',
+        model_source: modelSource,
+        technical_analysis: parsed.technical_analysis || '',
+        fundamentals: parsed.fundamentals || '',
+        news_sentiment: parsed.news_sentiment || '',
+        conclusion: parsed.conclusion || '',
       };
     } catch (error) {
       console.error('Error storing inference:', error.message);
@@ -280,20 +398,13 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
     }
   }
 
-  /**
-   * Get past inferences for comparison
-   */
   async getPastInferences(assetId, limit = 10) {
     try {
       const connection = await pool.getConnection();
       const query = `
         SELECT 
-          inference_id,
-          prediction_date,
-          final_decision,
-          confidence_score,
-          key_factors,
-          llm_thinking
+          inference_id, prediction_date, final_decision, 
+          confidence_score, key_factors, llm_thinking, llm_model
         FROM ai_inferences
         WHERE asset_id = ?
         ORDER BY prediction_date DESC
@@ -302,7 +413,6 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
       const [inferences] = await connection.execute(query, [assetId]);
       connection.release();
 
-      // Return last N items
       return inferences.slice(0, Math.min(limit, 100));
     } catch (error) {
       console.error('Error fetching past inferences:', error.message);
@@ -310,14 +420,10 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
     }
   }
 
-  /**
-   * Calculate prediction accuracy based on actual price movement
-   */
   async calculateAccuracy(inferenceId) {
     try {
       const connection = await pool.getConnection();
 
-      // Fetch the inference
       const [inferences] = await connection.execute(
         'SELECT asset_id, prediction_date, final_decision FROM ai_inferences WHERE inference_id = ?',
         [inferenceId]
@@ -327,7 +433,6 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
 
       const inference = inferences[0];
 
-      // Fetch prices on prediction day and future dates
       const priceQuery = `
         SELECT close_price, data_date
         FROM daily_market_data
@@ -345,28 +450,44 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
 
       if (prices.length < 2) return null;
 
-      const basePrice = prices[0].close_price;
-      const priceChange = ((prices[prices.length - 1].close_price - basePrice) / basePrice) * 100;
+      const basePrice = parseFloat(prices[0].close_price);
 
-      // Simple accuracy: did the decision align with price movement?
+      const getReturn = (idx) =>
+        idx < prices.length ? ((parseFloat(prices[idx].close_price) - basePrice) / basePrice) * 100 : null;
+
+      const ret5d = getReturn(Math.min(5, prices.length - 1));
+      const ret10d = getReturn(Math.min(10, prices.length - 1));
+      const ret20d = getReturn(Math.min(20, prices.length - 1));
+
+      const endReturn = ret5d || ret10d || ret20d || 0;
+
       let accurate = false;
+      const threshold = 1.0;
+
       switch (inference.final_decision) {
         case 'Strong Buy':
+          accurate = endReturn > 2;
+          break;
         case 'Buy':
-          accurate = priceChange > 0;
+          accurate = endReturn > 0;
           break;
         case 'Strong Sell':
+          accurate = endReturn < -2;
+          break;
         case 'Sell':
-          accurate = priceChange < 0;
+          accurate = endReturn < 0;
           break;
         case 'Hold':
-          accurate = Math.abs(priceChange) < 5;
+          accurate = Math.abs(endReturn) < threshold * 3;
           break;
       }
 
       return {
         inference_id: inferenceId,
-        price_change_percent: priceChange.toFixed(2),
+        price_change_percent: endReturn.toFixed(2),
+        return_5d: ret5d?.toFixed(2) || null,
+        return_10d: ret10d?.toFixed(2) || null,
+        return_20d: ret20d?.toFixed(2) || null,
         prediction_accurate: accurate,
         accuracy_rating: accurate ? 'CORRECT' : 'INCORRECT',
       };
@@ -374,6 +495,14 @@ Be concise but thorough. Consider both short-term momentum and long-term trends.
       console.error('Error calculating accuracy:', error.message);
       return null;
     }
+  }
+
+  /**
+   * Update Colab API URL at runtime
+   */
+  setColabApiUrl(url) {
+    this.colabApiUrl = url;
+    console.log(`[AI Engine] Trading-R1 API URL updated: ${url || '(not set)'}`);
   }
 }
 
